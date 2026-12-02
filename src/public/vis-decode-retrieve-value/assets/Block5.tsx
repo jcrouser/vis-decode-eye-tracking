@@ -23,6 +23,15 @@ const chartSettings = {
   width: 600,
 };
 
+function bounds(element: Element) {
+  const {
+    x, y, width, height,
+  } = element.getBoundingClientRect();
+  return {
+    x, y, width, height,
+  };
+}
+
 interface Block5Props {
   setAnswer: (answer: {status: boolean; answers: Record<string, any> }) => void,
   axisLabels?: {
@@ -45,6 +54,8 @@ function Block5Visualization({
   const {
     xScale, yScale, width, height, margin,
   } = useScales();
+  const plotRef = useRef<SVGRectElement>(null);
+  const [gazeGeometry, setGazeGeometry] = useState('');
   // Refs for axes
   const xAxisRef = useRef<SVGGElement>(null);
   const yAxisRef = useRef<SVGGElement>(null);
@@ -74,6 +85,72 @@ function Block5Visualization({
     }
   }, [xScale, yScale, margin, height]);
 
+  // Record geometry after the first paint opportunity and when the viewport moves.
+  useEffect(() => {
+    let chartReadyEpochMs: number | undefined;
+    let previousGeometry = '';
+    const frames: Array<{ epochMs: number; geometry: ReturnType<typeof readGeometry> }> = [];
+
+    function readGeometry() {
+      const plot = plotRef.current;
+      const xAxis = xAxisRef.current;
+      const yAxis = yAxisRef.current;
+      const target = plot?.ownerSVGElement?.querySelector('[data-source="ClickMarker"]');
+      if (!plot || !xAxis || !yAxis || !target) return null;
+
+      const targetBounds = bounds(target);
+      return {
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          devicePixelRatio: window.devicePixelRatio,
+          screenWidth: window.screen.width,
+          screenHeight: window.screen.height,
+        },
+        plot: bounds(plot),
+        target: {
+          ...targetBounds,
+          centerX: targetBounds.x + targetBounds.width / 2,
+          centerY: targetBounds.y + targetBounds.height / 2,
+        },
+        xAxis: bounds(xAxis),
+        yAxis: bounds(yAxis),
+      };
+    }
+
+    function captureGeometry() {
+      const geometry = readGeometry();
+      if (!geometry) return;
+      const serialized = JSON.stringify(geometry);
+      if (serialized === previousGeometry) return;
+
+      const epochMs = performance.timeOrigin + performance.now();
+      chartReadyEpochMs ??= epochMs;
+      previousGeometry = serialized;
+      frames.push({ epochMs, geometry });
+      setGazeGeometry(JSON.stringify({
+        chartReadyEpochMs,
+        coordinateSpace: 'viewport-css-pixels',
+        frames,
+      }));
+    }
+
+    let readyFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      readyFrame = requestAnimationFrame(() => {
+        captureGeometry();
+        window.addEventListener('scroll', captureGeometry, true);
+        window.addEventListener('resize', captureGeometry);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(readyFrame);
+      window.removeEventListener('scroll', captureGeometry, true);
+      window.removeEventListener('resize', captureGeometry);
+    };
+  }, []);
+
   // Set initial answer state with status=false (important for framework to track answers)
   useEffect(() => {
     setAnswer({
@@ -94,6 +171,7 @@ function Block5Visualization({
         status: true,
         answers: {
           'slider-x': xSliderValue,
+          ...(gazeGeometry && { 'gaze-geometry': gazeGeometry }),
           'slider-y': ySliderValue,
           'px-slider-x': xScale(xSliderValue),
           'px-slider-y': yScale(ySliderValue),
@@ -104,7 +182,7 @@ function Block5Visualization({
         },
       });
     }
-  }, [xSliderValue, ySliderValue, xHasInteracted, yHasInteracted, xScale, yScale, point, setAnswer]);
+  }, [xSliderValue, ySliderValue, xHasInteracted, yHasInteracted, xScale, yScale, point, setAnswer, gazeGeometry]);
 
   const handleXSliderChange = useCallback((value: number) => {
     if (!xHasInteracted) {
@@ -186,6 +264,15 @@ function Block5Visualization({
         width={width}
         height={height}
       >
+        <rect
+          ref={plotRef}
+          x={margin.left}
+          y={margin.top}
+          width={width - margin.left - margin.right}
+          height={height - margin.top - margin.bottom}
+          fill="none"
+          pointerEvents="none"
+        />
         <g ref={xAxisRef} />
         <g ref={yAxisRef} />
         {axisElements}
