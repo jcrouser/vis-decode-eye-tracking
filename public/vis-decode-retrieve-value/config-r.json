@@ -95,6 +95,13 @@
       },
       "response": [
         {
+          "id": "gaze-geometry",
+          "prompt": "Block5 chart timing and geometry",
+          "required": false,
+          "type": "shortText",
+          "hidden": true
+        },
+        {
           "id": "slider-x",
           "prompt": "Numeric response of slider to Block5",
           "required": false,
